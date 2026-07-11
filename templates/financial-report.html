@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{{ title }}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 40px; line-height: 1.5; color: #222; }
+    h1, h2 { color: #1a1a1a; }
+    .kpi { display: flex; gap: 20px; }
+    .kpi-box { background: #f8f8f8; padding: 12px 16px; border-radius: 8px; min-width: 140px; }
+    .section { margin: 30px 0; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+    th { background: #f0f0f0; }
+    .disclaimer { font-size: 0.9em; color: #555; border-left: 3px solid #ccc; padding-left: 12px; }
+    .chart { max-width: 100%; height: auto; margin: 10px 0; }
+  </style>
+</head>
+<body>
+  <h1>{{ title }}</h1>
+  <p>Period: <strong>{{ period }}</strong> | Generated: {{ generated_at }}</p>
+
+  <div class="kpi">
+    <div class="kpi-box">Income: {{ income }}</div>
+    <div class="kpi-box">Expense: {{ expense }}</div>
+    <div class="kpi-box">Net: {{ net }}</div>
+    <div class="kpi-box">Transactions: {{ tx_count }}</div>
+  </div>
+
+  <div class="section">
+    <h2>Key Findings</h2>
+    {{ findings }}
+  </div>
+
+  <div class="section">
+    <h2>Charts</h2>
+    {% for img in charts %}
+      <img class="chart" src="{{ img }}" alt="chart">
+    {% endfor %}
+  </div>
+
+  <div class="section">
+    <h2>Data Scope &amp; Notes</h2>
+    <div class="disclaimer">
+      Data range: {{ data_start }} to {{ data_end }}<br>
+      Records used: {{ record_count }}<br>
+      Filters: {{ filters }}<br>
+      Transfers/refunds handling: {{ transfer_note }}<br>
+      Currency: CNY (amounts in cents internally)<br>
+      This is personal tracking data only. Not professional investment, tax or audit advice.
+    </div>
+  </div>
+
+  <p style="font-size:0.8em;color:#888">private-finance-ledger Skill • {{ skill_version }}</p>
+</body>
+</html>

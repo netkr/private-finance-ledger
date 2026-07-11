@@ -1,0 +1,38 @@
+# 数据文件（绝对不能提交）
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.csv
+*.xlsx
+*.xls
+
+# 报告输出
+reports/
+backups/
+imports/
+rejected/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+*.egg
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 环境
+.env
+.venv/
+venv/
