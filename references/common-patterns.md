@@ -4,11 +4,11 @@
 `~` does NOT expand inside double-quoted variables in bash. Use `$HOME` or explicit paths.
 ```bash
 # BAD — ~ stays literal
-DATA_DIR="~/.hermes-private/finance"
+DATA_DIR="${PRIVATE_FINANCE_DATA_DIR:-$HOME/.private-finance-ledger/finance}"
 ls "$DATA_DIR"  # File not found!
 
 # GOOD
-DATA_DIR="$HOME/.hermes-private/finance"
+DATA_DIR="${PRIVATE_FINANCE_DATA_DIR:-$HOME/.private-finance-ledger/finance}"
 ls "$DATA_DIR"  # works
 ```
 Python `os.path.expanduser("~")` handles it correctly.

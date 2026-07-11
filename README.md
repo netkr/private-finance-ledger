@@ -1,6 +1,6 @@
 # private-finance-ledger
 
-私有记账数据管理工具 — 基于 Hermes Agent Skill 架构。
+私有记账数据管理工具 — 面向通用 Agent 的本地 Skill。
 
 所有财务数据完全本地化存储，不经过任何外部服务。支持 CSV/XLSX 导入、去重、多维度分析、可视化报告生成。
 
@@ -9,7 +9,9 @@
 - **数据导入**：支持 CSV/XLSX/XLS 格式，自动去重（transaction_key + content_hash + file hash）
 - **数据查询**：按日期范围、分类、类型等条件查询交易记录
 - **报告生成**：自动分析月度/年度收支趋势、分类占比、日均支出等
-- **隐私保护**：数据存储于 `~/.hermes-private/finance/`，目录权限 0700，数据库文件 0600
+- **隐私保护**：数据默认存储于 `~/.private-finance-ledger/finance/`，目录权限 0700，数据库文件 0600
+
+已有旧版本数据时，程序会兼容读取旧目录；也可以通过 `PRIVATE_FINANCE_DATA_DIR` 指定任意本地目录。
 
 ## 快速开始
 
@@ -48,7 +50,7 @@ python scripts/query_finance.py --range 2026-01-01 2026-06-30
 python scripts/generate_full_report.py
 ```
 
-报告默认输出到 `~/.hermes-private/finance/reports/`。
+报告默认输出到 `~/.private-finance-ledger/finance/reports/`。
 
 ## CSV 格式支持
 
@@ -67,7 +69,7 @@ python scripts/generate_full_report.py
 ## 数据目录结构
 
 ```
-~/.hermes-private/finance/
+~/.private-finance-ledger/finance/
 ├── ledger.db          # SQLite 数据库
 ├── imports/           # 已导入文件存档
 ├── backups/           # 自动备份
@@ -89,9 +91,9 @@ python scripts/generate_full_report.py
 | 鼠尾草 | #BDCEC0 | 辅助色 |
 | 深鼠尾草 | #6B8A6F | 收入/正向 |
 
-## 作为 Hermes Skill 使用
+## 作为通用 Agent Skill 使用
 
-将本目录复制到 `~/.hermes/skills/productivity/private-finance-ledger/` 即可作为 Hermes Agent 的 Skill 使用。Agent 会自动识别并加载。
+将本目录安装到你所使用的 Agent runtime 的 Skill 目录即可。若 runtime 提供 `SKILL_DIR` 环境变量，可用它指定本目录；数据目录可通过 `PRIVATE_FINANCE_DATA_DIR` 覆盖。Skill 本身不依赖特定 Agent 平台。
 
 ## License
 

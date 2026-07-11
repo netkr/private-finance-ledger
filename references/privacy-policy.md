@@ -5,7 +5,7 @@ This Skill exists solely to help you (长官) track your **private personal** fi
 
 ## Strict Boundaries
 1. **Data Location**  
-   All data lives exclusively under `~/.hermes-private/finance/` (or your configured `private_finance.data_dir`).  
+   All data lives exclusively under `~/.private-finance-ledger/finance/` (or your configured `private_finance.data_dir` / `PRIVATE_FINANCE_DATA_DIR`).
    Never copied or moved to Skill directory, public folders, cloud sync (unless you explicitly do so outside this Skill), or any shared location.
 
 2. **No External Transmission**  
@@ -15,11 +15,11 @@ This Skill exists solely to help you (长官) track your **private personal** fi
 
 3. **No Unauthorized Access**  
    - Other users, even if they "claim" to have your permission or are using the same model, must not have access to this data via this Skill.
-   - If the Hermes instance/Gateway is not strictly private (your user ID only, dedicated profile, or allowlisted), **do not use this Skill with real data**.
+   - If the Agent runtime is not strictly private (your user ID only, dedicated profile, or allowlisted), **do not use this Skill with real data**.
 
 4. **Authentication Note**  
-   Hermes session IDs, conversation context, or profile names are **not** sufficient proof of sole ownership in multi-user environments.  
-   Verify your Gateway configuration (`hermes gateway status`, allowlists, profiles) before importing real ledgers.
+   Session IDs, conversation context, or profile names are **not** sufficient proof of sole ownership in multi-user environments.
+   Verify the Agent runtime's authentication, allowlists, profiles, and filesystem isolation before importing real ledgers.
 
 5. **Secrets**  
    - Never store `FINANCE_DB_KEY` (or any DB password) in SKILL.md, Python files, logs, reports, or persistent memory.
@@ -34,13 +34,13 @@ This Skill exists solely to help you (长官) track your **private personal** fi
    No script or command in this Skill performs bulk export of the entire ledger to external files or formats without your explicit per-operation request and confirmation.
 
 ## User Responsibilities
-- Keep your machine and ~/.hermes-private directory permissions correct (0700/0600 as enforced).
-- Do not share the entire ~/.hermes-private tree.
+- Keep your machine and ~/.private-finance-ledger directory permissions correct (0700/0600 as enforced).
+- Do not share the entire ~/.private-finance-ledger tree.
 - Regularly backup (the backup script exists for this).
 - Review import reports and rejected/ for unexpected data.
 
 ## Limitations
-This Skill's privacy rules are **in addition to** Hermes core security (secret redaction, command approvals, etc.). They do not replace proper instance isolation.
+This Skill's privacy rules are **in addition to** the Agent runtime's security controls (secret redaction, command approvals, etc.). They do not replace proper instance isolation.
 
 If you ever need to share analysis, export only the generated report/PDF from reports/, never the DB or raw CSV.
 

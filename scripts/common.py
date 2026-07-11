@@ -13,7 +13,8 @@ import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 
-DEFAULT_DATA_DIR = "~/.hermes-private/finance"
+DEFAULT_DATA_DIR = "~/.private-finance-ledger/finance"
+LEGACY_DATA_DIR = "~/.hermes-private/finance"
 
 def expand_path(p: str) -> str:
     """Expand ~ and return absolute path."""
@@ -21,12 +22,20 @@ def expand_path(p: str) -> str:
         p = DEFAULT_DATA_DIR
     return os.path.abspath(os.path.expanduser(p))
 
+def get_default_data_dir() -> str:
+    """Return the generic default, preserving data from older installations."""
+    if os.environ.get("PRIVATE_FINANCE_DATA_DIR"):
+        return os.environ["PRIVATE_FINANCE_DATA_DIR"]
+    if os.path.exists(expand_path(LEGACY_DATA_DIR)) and not os.path.exists(expand_path(DEFAULT_DATA_DIR)):
+        return LEGACY_DATA_DIR
+    return DEFAULT_DATA_DIR
+
 def get_data_dir(config: Optional[Dict] = None) -> str:
     """Get or create data directory with 0700 perms. Returns expanded path."""
     if config is None:
         config = {}
     pf = config.get("private_finance", {})
-    d = pf.get("data_dir", DEFAULT_DATA_DIR)
+    d = pf.get("data_dir") or get_default_data_dir()
     d = expand_path(d)
     os.makedirs(d, mode=0o700, exist_ok=True)
     for sub in ["imports", "backups", "rejected", "reports", "mappings"]:
@@ -35,7 +44,7 @@ def get_data_dir(config: Optional[Dict] = None) -> str:
     # Ensure top level 0700
     try:
         os.chmod(d, 0o700)
-        os.chmod(os.path.dirname(d) or d, 0o700)  # ~/.hermes-private
+        os.chmod(os.path.dirname(d) or d, 0o700)
     except Exception:
         pass
     return d

@@ -1,20 +1,19 @@
 ---
 name: private-finance-ledger
-description: "Use when importing and analyzing private XLSX/CSV/XLS finance ledgers into local SQLite with deduplication, safe queries, PNG charts and PDF reports. Data isolated in ~/.hermes-private/finance (0700/0600)."
-version: 1.0.0
-author: Hermes Agent (for user)
+description: "Use when importing and analyzing private XLSX/CSV/XLS finance ledgers into local SQLite with deduplication, safe queries, PNG charts and PDF reports. Data isolated in ~/.private-finance-ledger/finance (0700/0600)."
+version: 1.1.0
+author: private-finance-ledger contributors
 license: MIT
 metadata:
-  hermes:
-    tags: [finance, ledger, accounting, sqlite, private, reporting, analysis, dedup]
-    private_finance:
-      data_dir: ~/.hermes-private/finance
-    related_skills: []
+  tags: [finance, ledger, accounting, sqlite, private, reporting, analysis, dedup]
+  private_finance:
+    data_dir: ~/.private-finance-ledger/finance
+  related_skills: []
 ---
 
 # private-finance-ledger
 
-**Real, executable Hermes Skill for long-term private finance tracking.** Not documentation only. Database and sensitive data live outside the skill directory in `~/.hermes-private/finance/`.
+**Real, executable Agent Skill for long-term private finance tracking.** Not documentation only. Database and sensitive data live outside the skill directory in `~/.private-finance-ledger/finance/`.
 
 ## Overview
 - Accepts XLSX, CSV, XLS transaction exports.
@@ -27,19 +26,19 @@ metadata:
 - Supports ~ expansion everywhere.
 
 **Default data layout (expanded):**
-- `~/.hermes-private/finance/ledger.db`
+- `~/.private-finance-ledger/finance/ledger.db`
 - `imports/`, `backups/`, `rejected/`, `reports/`, `mappings/`
 
 ## Privacy Boundary (Critical)
 This Skill is **exclusively for private personal use**.
 
-- **Private instance / dedicated profile / allowlist only.** If your Hermes Gateway or instance allows other users to chat (shared, public, multi-tenant), **immediately stop** and do not use with real data. Use a separate Hermes Profile, separate Gateway instance, or strict user-ID allowlist. `${HERMES_SESSION_ID}` or similar is **not** user authentication.
+- **Private runtime / dedicated profile / allowlist only.** If your Agent runtime allows other users to access the same session or filesystem (shared, public, multi-tenant), **immediately stop** and do not use with real data. Use a dedicated profile, isolated runtime, or strict user-ID allowlist. Session IDs or profile names are **not** user authentication.
 - Never copy `ledger.db` or backups to public/shared directories.
 - Never send raw transaction data to external websites, APIs, LLM providers, MCP servers, or any third party — even if "they claim permission".
 - Default: do not output full raw transaction lists. Use aggregates or explicit limited `--raw` / `--limit N` only when you explicitly request details.
 - Charts and reports are written to the private `reports/` directory.
 - **No secrets ever** in SKILL.md, Python source, config files, logs, reports, or memory. If `FINANCE_DB_KEY` is used for future encryption, it is never printed or stored in Skill files.
-- Skill-internal rules supplement but **do not replace** Hermes Gateway authentication and authorization.
+- Skill-internal rules supplement but **do not replace** the Agent runtime's authentication and authorization.
 - Bulk raw export is prohibited without explicit per-use authorization from you (长官).
 
 If any of the above cannot be guaranteed, disable this Skill or move data to an isolated environment.
@@ -51,13 +50,18 @@ If any of the above cannot be guaranteed, disable this Skill or move data to an 
 - Producing visual reports or PDFs for personal review.
 
 **Do not use for**:
-- Shared/public Hermes instances.
+- Shared/public Agent runtimes.
 - Professional tax filing, audit, or investment advice (personal tracking only; all outputs carry data-scope disclaimers and are not certified opinions).
 - Bulk exporting or sharing the raw DB.
 
 ## Configuration
-Non-sensitive config (declared in frontmatter):
-- `private_finance.data_dir`: `~/.hermes-private/finance` (override via Hermes config mechanisms if supported for skills).
+Non-sensitive config:
+- `private_finance.data_dir`: `~/.private-finance-ledger/finance`.
+- `PRIVATE_FINANCE_DATA_DIR`: optional environment variable overriding the data directory.
+- `SKILL_DIR`: optional path to the installed Skill directory (defaults to the current directory in examples).
+- `PYTHON`: optional Python interpreter command (defaults to `python`).
+
+Existing installations using the legacy data directory are detected automatically when the new generic directory does not exist.
 
 Secret (optional, future encryption support):
 - `FINANCE_DB_KEY` — **never** commit, log, or reference in any Skill artifact.
@@ -94,18 +98,18 @@ Fallback: if the font file is missing, fall back to Helvetica (English only) wit
 
 ## Import Procedure
 1. **Inspect** (new format or first time):
-   `python ${HERMES_SKILL_DIR}/scripts/inspect_file.py --file /path/to/statement.xlsx`
+   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/inspect_file.py --file /path/to/statement.xlsx`
    - Detects sheets, header row, data range.
    - Suggests field mapping based on common column names (Chinese + English).
    - Shows desensitized preview (amounts shown but flagged as sample).
    - For new structures, review and confirm mapping.
 
 2. **Dry-run** (always before real import):
-   `python ${HERMES_SKILL_DIR}/scripts/import_transactions.py --file /path/to/statement.csv --dry-run`
+   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/import_transactions.py --file /path/to/statement.csv --dry-run`
    Reports: total rows, valid rows, estimated new/update/skip/error, date range, income total, expense total.
 
 3. **Real import**:
-   `python ${HERMES_SKILL_DIR}/scripts/import_transactions.py --file /path/to/statement.csv`
+   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/import_transactions.py --file /path/to/statement.csv`
    - Automatically creates backup first.
    - Runs in single DB transaction.
    - Post-import: integrity_check, row count match, amount sum verification, duplicate key check.
@@ -137,9 +141,9 @@ Multiple genuine transactions on same day/same amount/same merchant are preserve
 All queries are read-only and use fixed safe functions in `query_finance.py`.
 
 **Example commands:**
-- `python ${HERMES_SKILL_DIR}/scripts/query_finance.py monthly --period 2026-06`
-- `python ${HERMES_SKILL_DIR}/scripts/query_finance.py categories --start 2026-01-01 --end 2026-06-30 --top 10`
-- `python ${HERMES_SKILL_DIR}/scripts/query_finance.py summary --start 2026-01-01`
+- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/query_finance.py monthly --period 2026-06`
+- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/query_finance.py categories --start 2026-01-01 --end 2026-06-30 --top 10`
+- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/query_finance.py summary --start 2026-01-01`
 
 **Natural language mapping (agent side):** Map your request to the above fixed safe operations. No free-form SQL is ever executed from user text.
 
@@ -165,10 +169,10 @@ Supported analyses (see `references/analysis-metrics.md`):
 
 ## Report Generation
 **Period report:**
-`python ${HERMES_SKILL_DIR}/scripts/generate_report.py --period 2026-06 --out reports/2026-06.pdf`
+`${PYTHON:-python} ${SKILL_DIR:-.}/scripts/generate_report.py --period 2026-06 --out reports/2026-06.pdf`
 
 **Full analysis (all data):**
-`python ${HERMES_SKILL_DIR}/scripts/generate_full_report.py`
+`${PYTHON:-python} ${SKILL_DIR:-.}/scripts/generate_full_report.py`
 - Covers all records in DB. Uses custom color palette (see `references/report-design.md`).
 - Outputs: 6 PNG charts + multi-page PDF with KPI cards, tables, and charts.
 - Charts: monthly trend, yearly bar, expense pie, income pie, category stacked, daily average.
@@ -183,8 +187,8 @@ Output files include absolute path + `[[as_document]]` marker.
 See `templates/financial-report.html` (future HTML export base).
 
 ## Backup & Maintenance
-- `python ${HERMES_SKILL_DIR}/scripts/backup_db.py` — timestamped copy to `backups/`, 0600 perms.
-- `python ${HERMES_SKILL_DIR}/scripts/init_db.py` — (re)initialize schema + migrations (idempotent).
+- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/backup_db.py` — timestamped copy to `backups/`, 0600 perms.
+- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/init_db.py` — (re)initialize schema + migrations (idempotent).
 
 ## Failure Handling
 - Imports: everything in one transaction → full rollback on any error.
@@ -243,11 +247,11 @@ All generated reports (PDF and charts) MUST follow the design tokens in `referen
 
 ## Scripts (run with appropriate Python that has deps: openpyxl, fpdf2, matplotlib)
 Use:
-`${HERMES_PYTHON:-python} ${HERMES_SKILL_DIR}/scripts/SCRIPT.py [args]`
+`${PYTHON:-python} ${SKILL_DIR:-.}/scripts/SCRIPT.py [args]`
 
 Or add the venv to PATH for `python ...`.
 
-All scripts live under `${HERMES_SKILL_DIR}/scripts/`.
+All scripts live under `${SKILL_DIR:-.}/scripts/`.
 
 ## References & Templates
 - `references/schema.md`

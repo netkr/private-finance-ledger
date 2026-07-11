@@ -13,6 +13,9 @@ import sys
 import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+from common import get_data_dir, get_db_path
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -64,8 +67,9 @@ rcParams["grid.color"] = SAGE
 rcParams["grid.alpha"] = 0.5
 
 # ── Database ───────────────────────────────────────────────────
-DB_PATH = os.path.expanduser("~/.hermes-private/finance/ledger.db")
-REPORT_DIR = os.path.expanduser("~/.hermes-private/finance/reports")
+DATA_DIR = get_data_dir()
+DB_PATH = get_db_path(DATA_DIR)
+REPORT_DIR = os.path.join(DATA_DIR, "reports")
 os.makedirs(REPORT_DIR, exist_ok=True)
 
 def get_conn():

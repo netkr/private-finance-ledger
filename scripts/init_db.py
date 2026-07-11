@@ -113,7 +113,7 @@ def init_db(data_dir: str = None, verbose: bool = True) -> str:
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Initialize private finance ledger DB")
-    parser.add_argument("--data-dir", default=None, help="Override data dir (default ~/.hermes-private/finance)")
+    parser.add_argument("--data-dir", default=None, help="Override data dir (default ~/.private-finance-ledger/finance or PRIVATE_FINANCE_DATA_DIR)")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
     init_db(args.data_dir, verbose=not args.quiet)
