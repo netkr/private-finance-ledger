@@ -1,7 +1,7 @@
 ---
 name: private-finance-ledger
 description: "Use when importing and analyzing private XLSX/CSV/XLS finance ledgers into local SQLite with deduplication, safe queries, PNG charts and PDF reports. Data isolated in ~/.private-finance-ledger/finance (0700/0600)."
-version: 1.1.0
+version: 1.2.0
 author: private-finance-ledger contributors
 license: MIT
 metadata:
@@ -119,6 +119,17 @@ Fallback: if the font file is missing, fall back to Helvetica (English only) wit
 
 See `references/deduplication.md` for rules and `scripts/import_transactions.py --help`.
 
+## Natural-Language Entry
+
+For one transaction stated in natural language, invoke the fixed entry script with the original sentence:
+
+1. **Preview recognition:**
+   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/add_transaction.py "今天花了35元买咖啡" --dry-run`
+2. **Write after confirmation:**
+   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/add_transaction.py "今天花了35元买咖啡"`
+
+The script recognizes amount, date (`今天` / `昨天` / `前天` / explicit date), transaction type, and common category keywords. Unknown categories remain `未分类`; use `--category`, `--date`, or `--type` when the sentence is ambiguous. Never invent an amount when none is stated.
+
 ## Deduplication Rules
 See full details in `references/deduplication.md`.
 
@@ -145,7 +156,7 @@ All queries are read-only and use fixed safe functions in `query_finance.py`.
 - `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/query_finance.py categories --start 2026-01-01 --end 2026-06-30 --top 10`
 - `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/query_finance.py summary --start 2026-01-01`
 
-**Natural language mapping (agent side):** Map your request to the above fixed safe operations. No free-form SQL is ever executed from user text.
+**Natural language mapping (agent side):** Map transaction-entry requests to `add_transaction.py`, and analysis requests to the fixed safe query operations. No free-form SQL is ever executed from user text.
 
 **Every analysis output MUST state:**
 - Data time range

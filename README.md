@@ -4,53 +4,92 @@
 
 所有财务数据完全本地化存储，不经过任何外部服务。支持 CSV/XLSX 导入、去重、多维度分析、可视化报告生成。
 
-## 功能
+[查看 A4 项目介绍海报](assets/private-finance-ledger-a4.png)
 
-- **数据导入**：支持 CSV/XLSX/XLS 格式，自动去重（transaction_key + content_hash + file hash）
-- **数据查询**：按日期范围、分类、类型等条件查询交易记录
-- **报告生成**：自动分析月度/年度收支趋势、分类占比、日均支出等
-- **隐私保护**：数据默认存储于 `~/.private-finance-ledger/finance/`，目录权限 0700，数据库文件 0600
+## 作为通用 Agent Skill 使用
 
-已有旧版本数据时，程序会兼容读取旧目录；也可以通过 `PRIVATE_FINANCE_DATA_DIR` 指定任意本地目录。
+将本目录安装到你所使用的 Agent runtime 的 Skill 目录即可。Agent 可将一句自然语言记账请求映射到固定脚本，或调用固定查询脚本进行统计。若 runtime 提供 `SKILL_DIR` 环境变量，可用它指定本目录；数据目录可通过 `PRIVATE_FINANCE_DATA_DIR` 覆盖。Skill 本身不依赖特定 Agent 平台。
 
 ## 快速开始
 
 ### 依赖
 
 ```bash
-pip install fpdf2 matplotlib openpyxl
+python3 -m pip install fpdf2 matplotlib openpyxl
 ```
 
 ### 初始化数据库
 
 ```bash
-python scripts/init_db.py
+python3 scripts/init_db.py
+```
+
+默认数据目录为 `~/.private-finance-ledger/finance/`。如需指定其他本地目录：
+
+```bash
+export PRIVATE_FINANCE_DATA_DIR="$HOME/my-private-ledger"
+```
+
+### 自然语言记账
+
+```bash
+# 先预览关键词识别结果，不写入数据库
+python3 scripts/add_transaction.py "今天花了35元买咖啡" --dry-run
+
+# 确认后写入本地数据库
+python3 scripts/add_transaction.py "今天花了35元买咖啡"
+```
+
+脚本会识别金额、日期、收支方向和常见分类关键词：
+
+| 识别项 | 示例 |
+|---|---|
+| 日期 | 今天、昨天、前天、`2026-07-09`、`2026年7月9日` |
+| 收支 | 工资 / 报销 / 退款 → 收入；转账 / 还款 → 转账；其余默认支出 |
+| 分类 | 咖啡 / 外卖 → 餐饮；打车 / 地铁 → 交通；房租 / 水电 → 居住；医院 / 药店 → 医疗 |
+
+不确定的分类会记为“未分类”，不会猜测金额。可手动覆盖识别结果：
+
+```bash
+python3 scripts/add_transaction.py "昨天买了礼物68元" \
+  --category 人情往来 --date 2026-07-10 --type expense
 ```
 
 ### 导入数据
 
 ```bash
 # 先 dry-run 检查
-python scripts/import_transactions.py --file your_data.csv --dry-run
+python3 scripts/import_transactions.py --file your_data.csv --dry-run
 
 # 确认无误后导入
-python scripts/import_transactions.py --file your_data.csv
+python3 scripts/import_transactions.py --file your_data.csv
 ```
 
 ### 查询数据
 
 ```bash
-python scripts/query_finance.py --period month
-python scripts/query_finance.py --range 2026-01-01 2026-06-30
+python3 scripts/query_finance.py summary --start 2026-01-01 --end 2026-06-30
+python3 scripts/query_finance.py monthly --period 2026-06
+python3 scripts/query_finance.py categories --start 2026-01-01 --end 2026-06-30 --top 10
 ```
 
 ### 生成报告
 
 ```bash
-python scripts/generate_full_report.py
+python3 scripts/generate_full_report.py
 ```
 
 报告默认输出到 `~/.private-finance-ledger/finance/reports/`。
+
+## 功能
+
+- **自然语言记账**：从一句话识别金额、日期、收支类型和分类关键词，再写入本地账本
+- **数据导入**：支持 CSV/XLSX/XLS 格式，自动去重（transaction_key + content_hash + file hash）
+- **数据查询**：按日期范围、分类、类型等条件查询交易记录
+- **报告生成**：自动分析月度/年度收支趋势、分类占比、日均支出等
+- **隐私保护**：数据默认存储于 `~/.private-finance-ledger/finance/`，目录权限 0700，数据库文件 0600
+
+已有旧版本数据时，程序会兼容读取旧目录；也可以通过 `PRIVATE_FINANCE_DATA_DIR` 指定任意本地目录。自然语言原句仅存储在本地交易备注中，不会发送到外部服务。
 
 ## CSV 格式支持
 
@@ -90,10 +129,6 @@ python scripts/generate_full_report.py
 | 标志橙 | #CD6F47 | 强调/支出 |
 | 鼠尾草 | #BDCEC0 | 辅助色 |
 | 深鼠尾草 | #6B8A6F | 收入/正向 |
-
-## 作为通用 Agent Skill 使用
-
-将本目录安装到你所使用的 Agent runtime 的 Skill 目录即可。若 runtime 提供 `SKILL_DIR` 环境变量，可用它指定本目录；数据目录可通过 `PRIVATE_FINANCE_DATA_DIR` 覆盖。Skill 本身不依赖特定 Agent 平台。
 
 ## License
 
