@@ -4,8 +4,6 @@
 
 所有财务数据完全本地化存储，不经过任何外部服务。支持 CSV/XLSX 导入、去重、多维度分析、可视化报告生成。
 
-[查看 A4 项目介绍海报](assets/private-finance-ledger-a4.png)
-
 ## 作为通用 Agent Skill 使用
 
 将本目录安装到你所使用的 Agent runtime 的 Skill 目录即可。Agent 可将一句自然语言记账请求映射到固定脚本，或调用固定查询脚本进行统计。若 runtime 提供 `SKILL_DIR` 环境变量，可用它指定本目录；数据目录可通过 `PRIVATE_FINANCE_DATA_DIR` 覆盖。Skill 本身不依赖特定 Agent 平台。
