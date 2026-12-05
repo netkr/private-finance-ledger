@@ -60,6 +60,10 @@ components:
     padding-top: "{spacing.md}"
 ---
 
+## Scope
+
+The tokens in the front matter apply to the **period report** (`scripts/generate_report.py`, `DESIGN` dict). The **full report** (`scripts/generate_full_report.py`) uses its own warm palette — see the last section. Keep each script on its own palette; don't mix them.
+
 ## Overview
 
 PrivateLedger uses architectural minimalism with journalistic clarity. Deep slate primary text on generous neutral backgrounds creates calm, trustworthy presentation of personal financial data. Accent blue is used sparingly for highlights and positive elements (income). Red/green for expense/income only where semantically necessary. No decorative elements, shadows, or clutter. Every pixel serves readability and calm analysis.
@@ -102,3 +106,18 @@ Modest rounded corners (sm/md). No heavy cards with shadows — light background
 - **Don't** add extra borders, icons, or decorative lines unless they carry meaning.
 - **Don't** use bright or saturated colors outside the defined palette.
 - **Don't** cram content — if it doesn't fit elegantly, split sections.
+
+## Full Report Palette (generate_full_report.py)
+
+Warm, paper-like palette defined as constants at the top of the script:
+
+| Token | Hex | Use |
+|---|---|---|
+| BG | #EFEAE0 | Page / figure background |
+| CARD | #E5DFD2 | Cards, axes background, zebra table rows |
+| BLACK | #1A1A1A | Main text, table header |
+| ORANGE | #CD6F47 | Accent, expense series, section underline |
+| SAGE | #BDCEC0 | Grid, borders |
+| DEEP | #6B8A6F | Income series |
+
+Category series cycle through `CHART_COLORS` in the script.

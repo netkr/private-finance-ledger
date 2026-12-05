@@ -1,17 +1,16 @@
 # Common Pitfalls & Patterns (private-finance-ledger)
 
 ## Shell Path Expansion
-`~` does NOT expand inside double-quoted variables in bash. Use `$HOME` or explicit paths.
+`~` does NOT expand inside quotes in bash/zsh. Use `$HOME` in shell; Python scripts use `os.path.expanduser()`.
 ```bash
-# BAD — ~ stays literal
-DATA_DIR="${PRIVATE_FINANCE_DATA_DIR:-$HOME/.private-finance-ledger/finance}"
-ls "$DATA_DIR"  # File not found!
+# BAD — ~ stays literal inside quotes
+DATA_DIR="~/.private-finance-ledger/finance"
+ls "$DATA_DIR"  # No such file or directory
 
 # GOOD
 DATA_DIR="${PRIVATE_FINANCE_DATA_DIR:-$HOME/.private-finance-ledger/finance}"
-ls "$DATA_DIR"  # works
+ls "$DATA_DIR"
 ```
-Python `os.path.expanduser("~")` handles it correctly.
 
 ## Known Pitfalls & Workarounds (Session-Discovered)
 
@@ -22,65 +21,16 @@ conn.execute("DELETE FROM transactions WHERE source_batch_id IN (1,2)")  # test 
 conn.execute("DELETE FROM import_batches WHERE id IN (1,2)")
 conn.commit()
 ```
-Check `import_batches` table to identify test batch IDs first: `SELECT id, file_name, rows_inserted FROM import_batches`.
+Check `import_batches` table to identify test batch IDs first: `SELECT id, file_name, rows_inserted FROM import_batches`. This deletes data: show the batches to the user and get explicit confirmation of the IDs, and run `backup_db.py` first. Better: point `PRIVATE_FINANCE_DATA_DIR` at a throwaway directory for tests so real and test data never mix.
 
-### macOS Font Paths for matplotlib (Actual Locations)
-PingFang.ttc is NOT at `/System/Library/Fonts/PingFang.ttc` on modern macOS. Actual paths:
-- PingFang: `/System/Library/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc`
-- Arial Unicode: `/System/Library/Fonts/Supplemental/Arial Unicode.ttf`
-- Hiragino Sans GB: `/System/Library/Fonts/Hiragino Sans GB.ttc`
+## CJK Fonts (handled by `scripts/fonts.py`)
+Both report scripts call `fonts.setup_matplotlib_cjk()` / `fonts.register_pdf_cjk()`. Lookup order: `PRIVATE_FINANCE_FONT` → Arial Unicode / PingFang (incl. the AssetsV2 location, found by glob) / Hiragino on macOS → Noto CJK / WenQuanYi on Linux → Microsoft YaHei / SimHei on Windows. If nothing is found a warning is printed; the PDF step is skipped (period report) or fails with a clear message (full report) instead of producing boxes or garbled text.
 
-Must call `fontManager.addfont(path)` before setting `rcParams["font.sans-serif"]`. Setting `rcParams["font.family"]` directly to a font name from `FontProperties(fname=...)` does NOT work — matplotlib falls back to DejaVu Sans silently.
-
-### matplotlib `font.sans-serif` vs `font.family`
-Use `rcParams["font.sans-serif"]` (list) NOT `rcParams["font.family"]` (single string) for CJK fonts. The family approach silently fails to render CJK glyphs.
-
-## matplotlib CJK on macOS
-Default `DejaVu Sans` lacks CJK glyphs. Charts render but Chinese labels show as empty boxes.
-Fix at top of script before any plotting:
-```python
-import matplotlib
-matplotlib.use("Agg")  # non-interactive
-import matplotlib.pyplot as plt
-from matplotlib.font_manager import fontManager
-
-# Register CJK font (check actual path exists first!)
-font_path = "/System/Library/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc"
-fontManager.addfont(font_path)
-
-plt.rcParams['font.sans-serif'] = ['PingFang SC', 'Arial Unicode MS', 'SimHei', 'DejaVu Sans']
-plt.rcParams['axes.unicode_minus'] = False  # prevents minus sign issues
-```
-This must run before `plt.figure()`. Once per process is enough. Do NOT use `rcParams["font.family"]` — it silently fails for CJK.
-
-## fpdf2 Chinese Font Loading
-Built-in Helvetica cannot render CJK. Must load a TTF font:
-```python
-from fpdf import FPDF
-pdf = FPDF()
-font_path = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"  # macOS
-pdf.add_font("CN", "", font_path)  # uni=True deprecated, omit it
-pdf.set_font("CN", "", 16)  # use instead of Helvetica
-```
-- TTC bundles (PingFang.ttc) may not work with fpdf2; prefer standalone TTF.
-- Linux: install `fonts-noto-cjk` and use `NotoSansCJK-Regular.ttc`.
-- Windows: `C:\Windows\Fonts\msyh.ttc` (Microsoft YaHei).
-- If font file missing: fallback to Helvetica (English only) + warning.
-
-## fpdf2 Deprecations (v2.8+)
-```python
-# OLD — generates DeprecationWarning
-pdf.cell(0, 10, "text", ln=True)
-
-# NEW
-from fpdf.enums import XPos, YPos
-pdf.cell(0, 10, "text", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-```
-
-## fpdf2 API Differences
-- `rounded_rect()` does NOT exist in fpdf22.8.7. Use `pdf.rect()` instead.
-- `add_font("name", "B", path, uni=True)` — `uni=True` is deprecated since v2.5.1. Omit it; fpdf2 auto-detects Unicode TTF.
-- TTC bundles may not work with fpdf2 `add_font()`. Prefer standalone TTF files.
+Lessons that led to this module:
+- matplotlib only sees a font file after `fontManager.addfont(path)`; then put its family name first in `rcParams["font.sans-serif"]`.
+- fpdf2 needs a Unicode font via `add_font(family, "", path)`. `uni=True` was removed in fpdf2 2.9 (TypeError). Register one style and simulate emphasis with size, or `set_font(family, "B")` fails with "Undefined font".
+- fpdf2 `set_fill_color` / `set_text_color` take 0–255 integers. Passing 0–1 floats silently renders everything near-black.
+- `cell(ln=True)` is deprecated; use `new_x="LMARGIN", new_y="NEXT"`.
 
 ## YAML Frontmatter Quoting
 If the `description` field contains colons, hyphens, or YAML-special chars, wrap in double quotes:
@@ -90,7 +40,7 @@ description: "Use when X: does Y via Z."
 Unquoted `description: Use when X: Y - Z` causes `mapping values are not allowed here` parse errors.
 
 ## CSV Type Column
-Import scripts default to `expense` when no `type`/`收支` column is found. Always include an explicit `type` column with values `income`, `expense`, or `transfer` in test CSVs and real imports.
+Without a recognizable type column (`type`, `收/支`, `收支`, `交易类型`, `方向`, `类型`) rows default to `expense` (negative amounts are always expense). The dry-run prints how many rows were defaulted — if the file contains income, map its type column with `--mapping`.
 
 ## Common CSV Formats (已适配)
 **格式A — 支付宝/微信标准导出:** `日期,交易类型,一级分类,二级分类,账户,金额,备注`
@@ -100,8 +50,10 @@ Import scripts default to `expense` when no `type`/`收支` column is found. Alw
 - `账户`→account_name, `金额`→amount (to cents), `备注`→description
 - `normalize_row()` in `common.py` handles these mappings automatically without explicit `--mapping`.
 
-**格式B — 银行导出:** `交易时间,交易类型,收/支,金额(元),商品,交易对方,卡号,当前状态`
-- 需要 `--mapping` 参数指定列映射。
+**格式B — 支付宝/银行导出（带说明行）:** `交易时间,交易对方,商品说明,收/支,金额,交易单号,...`
+- 表头前的说明行会被自动跳过（在前 30 行内找表头）。
+- 用 `inspect_file.py --file x.csv --save-mapping alipay` 生成并保存映射，导入时 `--mapping alipay`。
+- `收/支` 为“不计收支”的行记为 `transfer`。
 
 ## SQLite Integer Money
 Always store as integer cents. `35.50 CNY` → `3550` in the `amount` column. Convert on import, convert back on display (`amount / 100.0`). This avoids floating-point rounding errors in aggregates.

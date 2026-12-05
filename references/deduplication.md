@@ -37,19 +37,27 @@ If key exists and hash same → SKIP (no change).
 - transaction_key absent → INSERT (new)
 - transaction_key present + content_hash same → SKIP
 - transaction_key present + content_hash different → UPDATE
-- Cannot determine reliable identity (e.g. missing critical fields and no serial) → log to import_errors, do not INSERT/UPDATE automatically. User can review rejected/ or manual fix.
+- Row fails validation (missing / invalid date or amount) → log to import_errors + rejected/, do not INSERT/UPDATE.
 
 ## File-Level Dedup
 Before processing rows:
 - Compute SHA-256 of the uploaded file.
 - If exact file_hash exists in import_batches:
   - Default: SKIP entire file (report "duplicate file").
-  - With --force: re-process (useful for corrected mapping or re-standardization).
+  - With --force: re-process (useful for corrected mapping or re-standardization). The new batch row stores `file_hash = NULL` and records the hash in `notes`, because `file_hash` is UNIQUE.
+
+## Repeated Identical Rows Within One File
+- **No serial**: the 2nd, 3rd … occurrence of the same composite key in one file gets `#2`, `#3` … appended. Two identical coffees at the same minute are both kept, and re-importing the same file maps them to the same keys again.
+- **Same serial twice**: treated as the same transaction listed twice (later row wins); the dry-run reports the count.
 
 ## Handling Ambiguity and Errors
-- Rows with missing date or amount or unparseable → error row.
-- Partial matches or high risk of collision → error, not silent overwrite.
-- After import: verify no duplicate keys remain (SELECT COUNT(*) vs COUNT(DISTINCT transaction_key)).
+- Missing / unparseable date or amount → the row is not imported. It is reported in the dry-run (line number + reason), stored in `import_errors`, and written to `rejected/<timestamp>_<file>.jsonl` (0600). Amounts are never silently turned into 0.
+- Signed amounts are stored as positive magnitudes; a negative amount without a type column means `expense`.
+- No recognizable type column → `expense` by default; the dry-run reports how many rows this affected.
+- After import (inside the same transaction): no duplicate keys (`COUNT(*)` vs `COUNT(DISTINCT transaction_key)`) and inserted + updated + skipped + rejected = rows in file; otherwise everything rolls back. `PRAGMA integrity_check` runs after commit.
+
+## Key Stability
+`transaction_key` and `content_hash` must stay identical across versions for valid rows, otherwise incremental imports would duplicate data already in the ledger. Changes to `normalize_row` / `compute_transaction_key` must keep existing keys stable (the test suite and a manual old-vs-new comparison cover this).
 
 ## Example
 Source row 1: 2026-06-01, 星巴克, 35.50, TXN001, 餐饮

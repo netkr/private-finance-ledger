@@ -8,6 +8,11 @@ Every analysis or report **must** include:
 - Statistical basis / filters applied
 - Disclaimer: "Personal tracking data only. Not professional financial, tax, or audit advice."
 
+## Implementation Status
+Implemented as fixed commands (`query_finance.py`, report scripts): income / expense / net / transfers per range and per month, category ranking with share, payee ranking, monthly & yearly trends, daily average, largest single expense and month-over-month change (period report findings).
+
+Not implemented yet (definitions below are the intended semantics): YoY, statistical anomalies, recurring detection, per-account balances, budgets. Don't present these as computed results.
+
 ## Core Metrics
 
 ### Income / Expense / Net
@@ -47,7 +52,7 @@ Every analysis or report **must** include:
 - All via fixed functions in query_finance.py (no user SQL)
 - Read-only connections preferred for analysis
 - Use aggregates (SUM, COUNT, AVG) to minimize data movement
-- Date filters with >= <= on transaction_date
+- Date filters are inclusive: `transaction_date BETWEEN start AND end`
 - Exclude type='transfer' for most "spend" views (configurable)
 
 ## Example Disclaimers (auto-included)

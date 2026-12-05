@@ -7,14 +7,15 @@ Palette:
   鼠尾草 #BDCEC0  深鼠尾草 #6B8A6F
 """
 
-import sqlite3
+import argparse
 import os
 import sys
 import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import get_data_dir, get_db_path
+from common import get_data_dir, get_db_path, db_connect
+from fonts import setup_matplotlib_cjk, register_pdf_cjk
 
 import matplotlib
 matplotlib.use("Agg")
@@ -39,22 +40,7 @@ CHART_COLORS = [ORANGE, DEEP, SAGE, BLACK, LIGHT_ORANGE, LIGHT_SAGE,
                 "#A67C52", "#C4A882", "#8B9E82", "#D4A574"]
 
 # ── Matplotlib setup ───────────────────────────────────────────
-from matplotlib.font_manager import FontProperties, fontManager
-# Try multiple CJK font paths
-_font_candidates = [
-    "/System/Library/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc",
-    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-    "/System/Library/Fonts/Hiragino Sans GB.ttc",
-]
-_font_path = None
-for _fp in _font_candidates:
-    if os.path.exists(_fp):
-        _font_path = _fp
-        break
-if _font_path:
-    fontManager.addfont(_font_path)
-    rcParams["font.sans-serif"] = ["PingFang SC", "PingFang HK", "Arial Unicode MS", "DejaVu Sans"]
-    rcParams["axes.unicode_minus"] = False
+setup_matplotlib_cjk()
 
 rcParams["figure.facecolor"] = BG
 rcParams["axes.facecolor"] = CARD
@@ -66,16 +52,9 @@ rcParams["ytick.color"] = BLACK
 rcParams["grid.color"] = SAGE
 rcParams["grid.alpha"] = 0.5
 
-# ── Database ───────────────────────────────────────────────────
-DATA_DIR = get_data_dir()
-DB_PATH = get_db_path(DATA_DIR)
-REPORT_DIR = os.path.join(DATA_DIR, "reports")
-os.makedirs(REPORT_DIR, exist_ok=True)
-
-def get_conn():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+# ── Output location (set in main) ──────────────────────────────
+REPORT_DIR = None
+FILE_PREFIX = ""
 
 # ── Data queries ───────────────────────────────────────────────
 def fetch_overview(conn):
@@ -110,17 +89,17 @@ def fetch_yearly(conn):
 
 def fetch_expense_cats(conn, limit=15):
     rows = conn.execute("""
-        SELECT category1, count(*) as cnt, sum(amount)/100.0 as total
+        SELECT COALESCE(NULLIF(category1,''),'未分类') as category1, count(*) as cnt, sum(amount)/100.0 as total
         FROM transactions WHERE type='expense'
-        GROUP BY category1 ORDER BY total DESC LIMIT ?
+        GROUP BY 1 ORDER BY total DESC LIMIT ?
     """, (limit,)).fetchall()
     return [dict(r) for r in rows]
 
 def fetch_income_cats(conn):
     rows = conn.execute("""
-        SELECT category1, count(*) as cnt, sum(amount)/100.0 as total
+        SELECT COALESCE(NULLIF(category1,''),'未分类') as category1, count(*) as cnt, sum(amount)/100.0 as total
         FROM transactions WHERE type='income'
-        GROUP BY category1 ORDER BY total DESC
+        GROUP BY 1 ORDER BY total DESC
     """).fetchall()
     return [dict(r) for r in rows]
 
@@ -128,16 +107,16 @@ def fetch_category_monthly(conn, top_n=6):
     """Top N expense categories by month for stacked area."""
     # Get top categories
     cats = conn.execute("""
-        SELECT category1 FROM transactions WHERE type='expense'
-        GROUP BY category1 ORDER BY sum(amount) DESC LIMIT ?
+        SELECT COALESCE(NULLIF(category1,''),'未分类') FROM transactions WHERE type='expense'
+        GROUP BY 1 ORDER BY sum(amount) DESC LIMIT ?
     """, (top_n,)).fetchall()
     cat_names = [c[0] for c in cats]
     # Monthly per category
     rows = conn.execute("""
-        SELECT substr(transaction_date,1,7) as m, category1,
+        SELECT substr(transaction_date,1,7) as m, COALESCE(NULLIF(category1,''),'未分类') as category1,
                sum(amount)/100.0 as total
         FROM transactions WHERE type='expense'
-        GROUP BY m, category1 ORDER BY m
+        GROUP BY 1, 2 ORDER BY m
     """).fetchall()
     # Pivot
     months_set = sorted(set(r[0] for r in rows))
@@ -167,7 +146,7 @@ def fetch_avg_daily_by_year(conn):
 
 # ── Chart helpers ──────────────────────────────────────────────
 def save_chart(fig, name):
-    path = os.path.join(REPORT_DIR, name)
+    path = os.path.join(REPORT_DIR, f"{FILE_PREFIX}{name}")
     fig.savefig(path, dpi=150, bbox_inches="tight", facecolor=fig.get_facecolor())
     plt.close(fig)
     return path
@@ -230,7 +209,10 @@ def chart_yearly_bar(yearly):
     return save_chart(fig, "yearly_bar.png")
 
 def chart_expense_pie(cats):
-    """Donut chart for expense categories."""
+    """Donut chart for expense categories (skipped when there is nothing positive to show)."""
+    cats = [c for c in cats if c["total"] and c["total"] > 0]
+    if not cats:
+        return None
     labels = [c["category1"] for c in cats]
     values = [c["total"] for c in cats]
 
@@ -254,7 +236,10 @@ def chart_expense_pie(cats):
     return save_chart(fig, "expense_pie.png")
 
 def chart_income_pie(cats):
-    """Donut chart for income categories."""
+    """Donut chart for income categories (skipped when there is nothing positive to show)."""
+    cats = [c for c in cats if c["total"] and c["total"] > 0]
+    if not cats:
+        return None
     labels = [c["category1"] for c in cats]
     values = [c["total"] for c in cats]
 
@@ -320,24 +305,11 @@ def chart_avg_daily(avg_data):
 class LedgerPDF(FPDF):
     def __init__(self):
         super().__init__(orientation="P", unit="mm", format="A4")
-        # Register Chinese font
-        font_candidates = [
-            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-            "/System/Library/Fonts/Arial Unicode.ttf",
-        ]
-        font_file = None
-        for fc in font_candidates:
-            if os.path.exists(fc):
-                font_file = fc
-                break
-        if font_file:
-            self.add_font("CN", "", font_file, uni=True)
-            self.add_font("CNB", "", font_file, uni=True)
-            self._cn_font = "CN"
-            self._cnb_font = "CNB"
-        else:
-            self._cn_font = "helvetica"
-            self._cnb_font = "helvetica"
+        # Chinese font is mandatory: every label in this report is Chinese
+        if not (register_pdf_cjk(self, "CN") and register_pdf_cjk(self, "CNB")):
+            raise RuntimeError("未找到中文字体，无法生成 PDF。可设置 PRIVATE_FINANCE_FONT=/path/to/font.ttf")
+        self._cn_font = "CN"
+        self._cnb_font = "CNB"
         self.set_auto_page_break(auto=True, margin=20)
 
     def header(self):
@@ -380,7 +352,7 @@ class LedgerPDF(FPDF):
         self.cell(w - 6, 10, value)
 
     def add_chart(self, img_path, w=180):
-        if os.path.exists(img_path):
+        if img_path and os.path.exists(img_path):
             x = (210 - w) / 2
             self.image(img_path, x=x, w=w)
             self.ln(8)
@@ -412,9 +384,24 @@ def fmt_money(v):
     return f"¥{v:,.2f}"
 
 def main():
+    global REPORT_DIR, FILE_PREFIX
+    parser = argparse.ArgumentParser(description="全量财务分析报告：6 张 PNG 图表 + 多页 PDF（暖色调配色）")
+    parser.add_argument("--data-dir", default=None)
+    args = parser.parse_args()
+
+    data_dir = get_data_dir(args.data_dir)
+    REPORT_DIR = os.path.join(data_dir, "reports")
+    FILE_PREFIX = f"full_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_"
+
     print("正在查询数据库...")
-    conn = get_conn()
+    try:
+        conn = db_connect(get_db_path(data_dir), readonly=True)
+    except FileNotFoundError as e:
+        sys.exit(str(e))
     overview = fetch_overview(conn)
+    if not overview["cnt"]:
+        conn.close()
+        sys.exit("数据库中还没有交易记录，无法生成报告。")
     monthly = fetch_monthly(conn)
     yearly = fetch_yearly(conn)
     exp_cats = fetch_expense_cats(conn)
@@ -432,7 +419,10 @@ def main():
     chart6 = chart_avg_daily(avg_daily)
 
     print("正在生成PDF...")
-    pdf = LedgerPDF()
+    try:
+        pdf = LedgerPDF()
+    except RuntimeError as e:
+        sys.exit(f"{e}（PNG 图表已生成在 {REPORT_DIR}）")
     pdf.alias_nb_pages()
 
     # ── Page 1: Cover ──────────────────────────────────────────
@@ -547,11 +537,12 @@ def main():
     pdf.add_chart(chart6, w=160)
 
     # ── Save ───────────────────────────────────────────────────
-    today = datetime.date.today().strftime("%Y%m%d")
-    out = os.path.join(REPORT_DIR, f"finance_report_{today}.pdf")
+    out = os.path.join(REPORT_DIR, f"{FILE_PREFIX}finance_report.pdf")
     pdf.output(out)
-    print(f"PDF 已保存: {out}")
-    print(f"文件大小: {os.path.getsize(out) / 1024:.0f} KB")
+    print(f"PDF 已保存: {out}（{os.path.getsize(out) / 1024:.0f} KB）")
+    print(f"数据口径: {overview['min_d']} 至 {overview['max_d']}，共 {overview['cnt']} 笔；"
+          "净结余 = 收入 − 支出，转账不计入。仅供个人参考。")
+    print(f"\n[[as_document]] {out}")
 
 if __name__ == "__main__":
     main()

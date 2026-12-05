@@ -1,7 +1,7 @@
 # Privacy Policy & Boundaries (private-finance-ledger)
 
 ## Scope
-This Skill exists solely to help you (长官) track your **private personal** financial transactions locally.
+This Skill exists solely to help you (the ledger owner) track your **private personal** financial transactions locally.
 
 ## Strict Boundaries
 1. **Data Location**  
@@ -27,8 +27,8 @@ This Skill exists solely to help you (长官) track your **private personal** fi
 
 6. **Output Discipline**  
    - Default behavior: aggregates, summaries, charts, limited samples only.
-   - Full raw transaction listing requires explicit flag + confirmation.
-   - All analysis output includes data scope, record count, filters, and disclaimers.
+   - Listing individual transactions happens only when you explicitly ask, limited to what is needed.
+   - All query and report output includes data scope, record count, statistical basis, and a disclaimer.
 
 7. **Bulk Export Prohibition**  
    No script or command in this Skill performs bulk export of the entire ledger to external files or formats without your explicit per-operation request and confirmation.

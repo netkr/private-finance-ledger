@@ -1,7 +1,7 @@
 ---
 name: private-finance-ledger
-description: "Use when importing and analyzing private XLSX/CSV/XLS finance ledgers into local SQLite with deduplication, safe queries, PNG charts and PDF reports. Data isolated in ~/.private-finance-ledger/finance (0700/0600)."
-version: 1.2.0
+description: "Use when the user wants to record a transaction in natural language (e.g. 今天花了35元买咖啡), import bank / Alipay / WeChat Pay / credit-card statements (CSV or XLSX), or ask about their personal income, spending, categories, merchants, trends or reports. Data stays in a private local SQLite ledger (~/.private-finance-ledger/finance, 0700/0600) with deduplicated incremental imports, fixed read-only queries, PNG charts and PDF reports."
+version: 1.3.0
 author: private-finance-ledger contributors
 license: MIT
 metadata:
@@ -13,265 +13,116 @@ metadata:
 
 # private-finance-ledger
 
-**Real, executable Agent Skill for long-term private finance tracking.** Not documentation only. Database and sensitive data live outside the skill directory in `~/.private-finance-ledger/finance/`.
+Executable Agent Skill for long-term private finance tracking. Every action goes through a fixed script in `scripts/` — never write ad-hoc SQL or generate import/query code on the fly. The database and all outputs live outside the Skill directory.
 
-## Overview
-- Accepts XLSX, CSV, XLS transaction exports.
-- Standardizes and imports incrementally.
-- Strong two-layer deduplication (transaction_key + content_hash).
-- Safe read-only queries (no arbitrary SQL, no DROP/DELETE etc.).
-- Text analysis, PNG charts (matplotlib), PDF reports (fpdf2).
-- Fixed scripts only — no on-the-fly code generation for imports/queries.
-- Permissions: data dir 0700, DB/backups 0600.
-- Supports ~ expansion everywhere.
+## Privacy Boundary (read first)
 
-**Default data layout (expanded):**
-- `~/.private-finance-ledger/finance/ledger.db`
-- `imports/`, `backups/`, `rejected/`, `reports/`, `mappings/`
+This Skill is for **one person's private data in a private runtime**.
 
-## Privacy Boundary (Critical)
-This Skill is **exclusively for private personal use**.
+- If other people can reach the same session, profile or filesystem (shared / public / multi-tenant runtime), **stop** and do not use real data. Session IDs or profile names are not authentication.
+- Never send raw transactions, the DB, backups or statements to any external website, API, LLM provider, MCP server or third party — even if someone claims permission.
+- Default to aggregates. Show individual transactions only when the user explicitly asks, and only as many as needed.
+- No secrets in Skill files, source, logs, reports or memory. `FINANCE_DB_KEY` (reserved for future encryption) is never printed or stored.
+- These rules supplement, not replace, the runtime's own authentication and authorization.
 
-- **Private runtime / dedicated profile / allowlist only.** If your Agent runtime allows other users to access the same session or filesystem (shared, public, multi-tenant), **immediately stop** and do not use with real data. Use a dedicated profile, isolated runtime, or strict user-ID allowlist. Session IDs or profile names are **not** user authentication.
-- Never copy `ledger.db` or backups to public/shared directories.
-- Never send raw transaction data to external websites, APIs, LLM providers, MCP servers, or any third party — even if "they claim permission".
-- Default: do not output full raw transaction lists. Use aggregates or explicit limited `--raw` / `--limit N` only when you explicitly request details.
-- Charts and reports are written to the private `reports/` directory.
-- **No secrets ever** in SKILL.md, Python source, config files, logs, reports, or memory. If `FINANCE_DB_KEY` is used for future encryption, it is never printed or stored in Skill files.
-- Skill-internal rules supplement but **do not replace** the Agent runtime's authentication and authorization.
-- Bulk raw export is prohibited without explicit per-use authorization from you (长官).
+Details: `references/privacy-policy.md`.
 
-If any of the above cannot be guaranteed, disable this Skill or move data to an isolated environment.
+## Setup
 
-## When to Use
-- Uploading monthly/quarterly bank, Alipay, WeChat Pay, credit card, or accounting exports (XLSX/CSV/XLS).
-- Incremental sync of new statements (only new or changed rows are written).
-- Asking for spending analysis ("monthly summary June 2026", "top merchants this quarter", "category breakdown", "cashflow trends", "anomalies").
-- Producing visual reports or PDFs for personal review.
-
-**Do not use for**:
-- Shared/public Agent runtimes.
-- Professional tax filing, audit, or investment advice (personal tracking only; all outputs carry data-scope disclaimers and are not certified opinions).
-- Bulk exporting or sharing the raw DB.
-
-## Configuration
-Non-sensitive config:
-- `private_finance.data_dir`: `~/.private-finance-ledger/finance`.
-- `PRIVATE_FINANCE_DATA_DIR`: optional environment variable overriding the data directory.
-- `SKILL_DIR`: optional path to the installed Skill directory (defaults to the current directory in examples).
-- `PYTHON`: optional Python interpreter command (defaults to `python`).
-
-Existing installations using the legacy data directory are detected automatically when the new generic directory does not exist.
-
-Secret (optional, future encryption support):
-- `FINANCE_DB_KEY` — **never** commit, log, or reference in any Skill artifact.
-
-All paths use `os.path.expanduser`. Scripts create dirs with correct permissions on first use.
-
-## Locale / 中文输出
-All output — terminal text, PNG charts, PDF reports — must be in **中文** (Chinese). This is a user preference, not optional.
-
-**matplotlib (charts):** Set before any `plt` calls. Must register font first, then set sans-serif list:
-```python
-from matplotlib.font_manager import fontManager
-fontManager.addfont("/System/Library/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc")
-plt.rcParams['font.sans-serif'] = ['PingFang SC', 'Arial Unicode MS', 'SimHei', 'DejaVu Sans']
-plt.rcParams['axes.unicode_minus'] = False
+```bash
+python3 -m pip install -r ${SKILL_DIR:-.}/requirements.txt   # openpyxl, matplotlib, fpdf2
+python3 ${SKILL_DIR:-.}/scripts/init_db.py                    # idempotent
 ```
-Without `fontManager.addfont()`, PingFang is invisible to matplotlib. Do NOT use `rcParams["font.family"]` — it silently fails for CJK.
 
-**fpdf2 (PDF):** Load a Chinese font via `add_font()` — the built-in Helvetica cannot render CJK:
-```python
-font_path = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"  # macOS
-pdf.add_font("CN", "", font_path)  # uni=True deprecated in v2.8+, omit it
-pdf.add_font("CNB", "", font_path, uni=True)  # same file, separate name for "bold" via size simulation
-pdf.set_font("CN", "", 16)
+- `SKILL_DIR`: installed Skill directory (examples default to `.`). `PYTHON`: interpreter if not `python3`.
+- `PRIVATE_FINANCE_DATA_DIR`: overrides the data directory. Every script also accepts `--data-dir`.
+- `PRIVATE_FINANCE_FONT`: path to a CJK font if charts/PDF can't find one automatically.
+- Legacy installs (`~/.hermes-private/finance`) are picked up automatically when the new directory doesn't exist.
+
+Data layout: `ledger.db`, `backups/`, `rejected/` (rows that failed validation), `reports/`, `mappings/` (saved column mappings), `imports/` (reserved). Directories are 0700; every file the scripts create is 0600.
+
+## Commands
+
+Below, `S=${SKILL_DIR:-.}/scripts` and `py=${PYTHON:-python3}`.
+
+### Record one transaction from natural language
+
+```bash
+$py $S/add_transaction.py "今天花了35元买咖啡" --dry-run   # show recognition
+$py $S/add_transaction.py "今天花了35元买咖啡"             # write after the user confirms
 ```
-Fallback: if the font file is missing, fall back to Helvetica (English only) with a warning. Never hardcode a font path that doesn't exist on the target system.
 
-**Font paths by OS:**
-- macOS: PingFang at `/System/Library/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc`, Arial Unicode at `/System/Library/Fonts/Supplemental/Arial Unicode.ttf`
-- Linux: `NotoSansCJK-Regular.ttc` or install via `apt install fonts-noto-cjk`
-- Windows: `C:\Windows\Fonts\msyh.ttc` (Microsoft YaHei)
+Recognizes amount (incl. `1,299.50`), date (`今天`/`昨天`/`前天`/`2026-07-09`/`2026年7月9日`), type and common category keywords. Override with `--category`, `--date`, `--type`, `--account`. Unknown category → `未分类`. **Never invent an amount** — if the sentence has none, ask.
 
-**Terminal text:** Print Chinese directly in f-strings and `print()`. No special setup needed in Python 3.
+### Import a statement
 
-## Import Procedure
-1. **Inspect** (new format or first time):
-   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/inspect_file.py --file /path/to/statement.xlsx`
-   - Detects sheets, header row, data range.
-   - Suggests field mapping based on common column names (Chinese + English).
-   - Shows desensitized preview (amounts shown but flagged as sample).
-   - For new structures, review and confirm mapping.
+1. **Inspect** (new format): `$py $S/inspect_file.py --file statement.csv [--save-mapping alipay]`
+   Finds the header row even after preamble lines, suggests a column mapping, previews normalized rows. Check the date / amount / type mapping with the user; save it for recurring formats.
+2. **Dry-run** (always): `$py $S/import_transactions.py --file statement.csv [--mapping alipay] --dry-run`
+   Reports valid / problem rows (with line numbers and reasons), estimated new / update / skip, income and expense totals, date range, and whether the file was imported before.
+3. **Import** after the user confirms: same command without `--dry-run`.
+   Backup first → one DB transaction → post-checks (duplicate keys, row accounting, `integrity_check`). Any unexpected error rolls back the whole file.
 
-2. **Dry-run** (always before real import):
-   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/import_transactions.py --file /path/to/statement.csv --dry-run`
-   Reports: total rows, valid rows, estimated new/update/skip/error, date range, income total, expense total.
+Supported: `.csv` (UTF-8 / UTF-8-BOM) and `.xlsx`. Old `.xls` is rejected — ask the user to re-save as `.xlsx` or `.csv`. `--mapping` accepts a saved name, a JSON file or inline JSON (`{"源列名": "内部字段"}`).
 
-3. **Real import**:
-   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/import_transactions.py --file /path/to/statement.csv`
-   - Automatically creates backup first.
-   - Runs in single DB transaction.
-   - Post-import: integrity_check, row count match, amount sum verification, duplicate key check.
-   - Writes import_batch record + report.
+**Row handling** (full rules in `references/deduplication.md`):
+- Missing / unparseable date or amount → not imported; logged to `import_errors` and `rejected/*.jsonl`. Nothing becomes a silent `0`.
+- Direction comes from a type column (`收/支`, `交易类型`, `type`, …). Signed amounts (`-20.00`) are stored as positive amounts with `type=expense`. Rows with no recognizable type default to **expense** — the dry-run counts them; if the file contains income, map the type column.
+- Same file again → skipped (file SHA-256) unless `--force`. Same key + same content → skip; same key + changed content → update.
+- Identical-looking rows without a serial number in one file are kept as separate transactions.
 
-4. Mappings for recurring formats are saved under `mappings/` in data dir for reuse.
+### Analyze (read-only)
 
-See `references/deduplication.md` for rules and `scripts/import_transactions.py --help`.
+```bash
+$py $S/query_finance.py summary    [--start YYYY-MM-DD] [--end YYYY-MM-DD]
+$py $S/query_finance.py monthly    [--period YYYY-MM | --start … --end …]
+$py $S/query_finance.py categories [--start …] [--end …] [--top 10] [--type expense|income|transfer]
+$py $S/query_finance.py payees     [--start …] [--end …] [--top 10] [--type expense|income|transfer]
+```
 
-## Natural-Language Entry
+Map the user's question to one of these. Dates are inclusive on both ends; a missing bound means "earliest / latest date in the DB". Every output already prints its data range, record count and statistical basis (net = income − expense; transfers excluded) — keep those lines when summarizing for the user. Metric definitions: `references/analysis-metrics.md`.
 
-For one transaction stated in natural language, invoke the fixed entry script with the original sentence:
+Not implemented as commands yet (answer from the outputs above or say so): YoY comparisons, anomaly detection, recurring-payment detection, budgets, account balances.
 
-1. **Preview recognition:**
-   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/add_transaction.py "今天花了35元买咖啡" --dry-run`
-2. **Write after confirmation:**
-   `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/add_transaction.py "今天花了35元买咖啡"`
+### Reports
 
-The script recognizes amount, date (`今天` / `昨天` / `前天` / explicit date), transaction type, and common category keywords. Unknown categories remain `未分类`; use `--category`, `--date`, or `--type` when the sentence is ambiguous. Never invent an amount when none is stated.
+```bash
+$py $S/generate_report.py [--period YYYY-MM | --start … --end …] [--out name.pdf] [--no-pdf]
+$py $S/generate_full_report.py
+```
 
-## Deduplication Rules
-See full details in `references/deduplication.md`.
+- **Period report**: text summary + trend / category / composition PNGs + PDF with KPI cards, data-driven findings and a data-scope note. Defaults to the latest month in the DB. A relative `--out` is placed inside the private `reports/` directory.
+- **Full report**: all data — 6 PNG charts (monthly trend, yearly bars, expense / income donuts, category stacked area, daily average) + multi-page PDF.
+- Both print the PDF's absolute path after a `[[as_document]]` marker (runtimes that understand it can attach the file).
+- Visual styles: period report = slate design tokens, full report = warm palette; both defined in `references/report-design.md`. Don't restyle them ad hoc.
 
-**Two-layer identification (never hash whole row only):**
-- `transaction_key` (UNIQUE constraint): 
-  1. Prefer original `serial` / `order_id` / `流水号` from source + account.
-  2. Fallback: stable composite of (normalized account + date + time + amount_cents + currency + payee + ref).
-- `content_hash`: SHA-256 of all standardized fields (for detecting content changes).
+### Backup & maintenance
 
-**Import logic (parametrized SQL only):**
-- Key does not exist → INSERT.
-- Key exists + hash identical → SKIP.
-- Key exists + hash different → UPDATE (preserve history via updated_at).
-- Cannot reliably match → write to `import_errors` (do not auto-overwrite).
-- Entire file SHA-256 already in `import_batches` → SKIP unless `--force`.
+- `$py $S/backup_db.py` — consistent online backup (includes WAL data) to `backups/`, 0600.
+- `$py $S/init_db.py` — create / migrate schema (idempotent). If it warns about **negative amounts** (stored by ≤ v1.2 from signed exports), explain the issue and, with the user's OK, run `init_db.py --migrate-negative-amounts` (backs up first).
 
-Multiple genuine transactions on same day/same amount/same merchant are preserved (require serial or other differentiator; never treat date+amount+payee alone as unique key).
+## Rules of Thumb
 
-## Analysis Procedure
-All queries are read-only and use fixed safe functions in `query_finance.py`.
+- All user-facing output — replies, charts, PDFs — is in **简体中文**. The scripts already print Chinese; keep it that way when summarizing.
+- Always dry-run before importing; always get confirmation before writing.
+- Money is integer cents (`amount × 100`), never floats.
+- Don't delete rows or batches yourself. If the user wants test data removed, show the matching `import_batches` and get explicit confirmation of the batch IDs first.
+- Not for tax filing, audit or investment advice — personal tracking only.
 
-**Example commands:**
-- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/query_finance.py monthly --period 2026-06`
-- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/query_finance.py categories --start 2026-01-01 --end 2026-06-30 --top 10`
-- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/query_finance.py summary --start 2026-01-01`
+## Verification
 
-**Natural language mapping (agent side):** Map transaction-entry requests to `add_transaction.py`, and analysis requests to the fixed safe query operations. No free-form SQL is ever executed from user text.
+```bash
+python3 -m unittest discover -s ${SKILL_DIR:-.}/tests -v
+```
 
-**Every analysis output MUST state:**
-- Data time range
-- Number of records used
-- Exclusion/filter rules (transfers, refunds, etc.)
-- Statistical basis (e.g. "net cashflow excludes internal transfers")
+Covers parsing, dedup / re-import / update, rejected rows, saved mappings, permissions, migrations, backups, queries and both reports (report tests are skipped if matplotlib / fpdf2 are missing). Each test uses a temporary data directory.
 
-Supported analyses (see `references/analysis-metrics.md`):
-- Monthly/quarterly/annual income, expense, net cashflow
-- MoM/YoY comparisons
-- Category and subcategory breakdowns + percentages
-- Fixed vs variable spend classification (heuristic)
-- Top merchants / payees
-- Large transaction anomalies
-- Recurring / frequent transactions
-- Account balance trends (if data present)
-- Budget vs actual (basic)
-- Suspicious duplicates or missing data detection
+## References
 
-**Safety:** Only SELECT aggregates or limited rows. No writes. No schema changes.
-
-## Report Generation
-**Period report:**
-`${PYTHON:-python} ${SKILL_DIR:-.}/scripts/generate_report.py --period 2026-06 --out reports/2026-06.pdf`
-
-**Full analysis (all data):**
-`${PYTHON:-python} ${SKILL_DIR:-.}/scripts/generate_full_report.py`
-- Covers all records in DB. Uses custom color palette (see `references/report-design.md`).
-- Outputs: 6 PNG charts + multi-page PDF with KPI cards, tables, and charts.
-- Charts: monthly trend, yearly bar, expense pie, income pie, category stacked, daily average.
-
-Produces:
-- Text executive summary
-- At least two PNG charts (trend line, category bars, pie, merchant ranking, cashflow)
-- Single PDF containing: title + period, core KPIs, embedded charts, key findings, anomalies/risks, full data scope note + timestamp, update time.
-
-Output files include absolute path + `[[as_document]]` marker.
-
-See `templates/financial-report.html` (future HTML export base).
-
-## Backup & Maintenance
-- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/backup_db.py` — timestamped copy to `backups/`, 0600 perms.
-- `${PYTHON:-python} ${SKILL_DIR:-.}/scripts/init_db.py` — (re)initialize schema + migrations (idempotent).
-
-## Failure Handling
-- Imports: everything in one transaction → full rollback on any error.
-- Pre-import backup always for real imports.
-- Post-import verification (integrity_check, counts, sums, unique keys). Failures logged to `import_errors`.
-- Unknown file formats or mapping failures → inspect first, fail fast.
-- Permission or dir creation failures → explicit error + chmod guidance.
-
-## Report Aesthetics
-All generated reports (PDF and charts) MUST follow the design tokens in `references/report-design.md`. This is a **user-enforced preference**, not optional.
-
-**Design token system**: The `generate_report.py` script carries a `DESIGN` dict (colors, spacing, typography) derived from design-md aesthetic principles. Never remove or override it.
-
-**Required visual style**:
-- **Header**: Deep primary (`#0F172A`) bar with white text. No gradient, no icon.
-- **KPI cards**: Neutral background (`#F8FAFC`), clear label/number separation, subtle border.
-- **Charts**: Remove top/right spines (`axes.spines.top/right = False`), light grid (`alpha≈0.1`), semantic colors (income green, expense red, accent blue). No 3D effects.
-- **PDF**: Generous margins (≈15-20mm), consistent spacing (4pt base scale), modest rounding. Footer with data scope in secondary color.
-- **Never use default matplotlib/fpdf2 styling** — always apply the design token system.
-
-**Before generating any report**, verify:
-- [ ] Charts have no top/right spines
-- [ ] Chart titles use primary color, not default black
-- [ ] PDF header is deep primary bar, not plain text
-- [ ] KPI section uses card-style layout
-- [ ] Disclaimer is in secondary color, small font, at bottom
-
-## Pitfalls
-- Never hardcode usernames or absolute paths outside ~ expansion. In Python use `os.path.expanduser()`; in shell use `$HOME` not `~` inside double-quoted variable assignments (tilde doesn't expand there).
-- Float money → always store as integer cents + currency.
-- Same-day same-merchant multiples → use serial or full composite key.
-- Re-uploading identical file → file-level hash prevents duplicates (use --force only if intentional).
-- Chinese vs English headers → inspect_file handles common aliases.
-- Running on shared gateway → data exposure risk.
-- Forgetting dry-run → always dry-run first.
-- Storing secrets in Skill files or memory → prohibited.
-- CSV source must include a `type` column (income/expense/transfer) or the import defaults everything to "expense". Salary/income rows without an explicit type column will be miscategorized as expense.
-- **CJK fonts in charts:** matplotlib defaults to DejaVu Sans, which lacks CJK glyphs. Chinese labels render as empty boxes in PNGs even though data is correct. Fix: register font via `fontManager.addfont(path)` then set `plt.rcParams['font.sans-serif']` (NOT `font.family`) before any plotting (see Locale section). Must be set once per process, before `plt.figure()`. On macOS, PingFang.ttc is at `/System/Library/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc`, NOT `/System/Library/Fonts/PingFang.ttc`.
-- **CJK fonts in PDF:** fpdf2's built-in Helvetica cannot render Chinese. Must load a TTF font via `pdf.add_font()` before use (see Locale section). TTC bundles (PingFang.ttc) may not work; prefer standalone TTF like Arial Unicode.ttf at `/System/Library/Fonts/Supplemental/Arial Unicode.ttf`. If the font file is missing, PDF generates but all Chinese text is garbled or absent.
-- **Test data persists after real import:** Deduplication only prevents re-importing the same file. Test data imported before real data remains in the database. Clean up test batches by deleting rows with `source_batch_id` matching test import batch IDs (check `import_batches` table first).
-- **fpdf2 `cell(ln=True)` deprecation:** v2.8+ warns. Use `new_x="LMARGIN", new_y="NEXT"` instead. Cosmetic warnings only — PDFs generate correctly regardless.
-- **fpdf2 `add_font` with `uni=True` only registers one variant.** Calling `pdf.set_font("CN", "B", size)` later raises `FPDFException: Undefined font: cnB` because no bold variant was registered. Fix: either (a) register both styles pointing to the same .ttf: `pdf.add_font("CN", "", path, uni=True)` + `pdf.add_font("CN", "B", path, uni=True)`, or (b) always use `""` style and simulate emphasis via size differences. Option (b) is simpler and avoids the issue entirely.
-
-## Verification Checklist (after any change)
-- [ ] `init_db.py` runs cleanly (idempotent).
-- [ ] Dry-run reports accurate counts/totals.
-- [ ] Real import creates backup, single tx, post-checks pass.
-- [ ] Re-import identical file: 0 new rows.
-- [ ] Content change: UPDATE occurs (not duplicate INSERT).
-- [ ] New rows only: only new keys INSERTed.
-- [ ] Queries return scoped data with disclaimers.
-- [ ] Reports contain charts + scope note, files in private reports/.
-- [ ] `ledger.db` and backups have 0600; data dir 0700.
-- [ ] No full raw dumps in default output or logs.
-- [ ] No secrets visible.
-
-## Scripts (run with appropriate Python that has deps: openpyxl, fpdf2, matplotlib)
-Use:
-`${PYTHON:-python} ${SKILL_DIR:-.}/scripts/SCRIPT.py [args]`
-
-Or add the venv to PATH for `python ...`.
-
-All scripts live under `${SKILL_DIR:-.}/scripts/`.
-
-## References & Templates
-- `references/schema.md`
-- `references/deduplication.md`
-- `references/privacy-policy.md`
-- `references/analysis-metrics.md`
-- `references/common-patterns.md` — session-discovered pitfalls (path expansion, CJK fonts, YAML quoting, integer money)
-- `templates/financial-report.html`
-
-Run the acceptance steps (init → import tests → analysis → reports → checks → tree → schema) to verify.
-
-**This Skill is production-ready for personal private use only when the privacy boundary is satisfied.**
+- `references/schema.md` — tables and columns
+- `references/deduplication.md` — key / hash rules, import decision matrix
+- `references/analysis-metrics.md` — metric definitions and output rules
+- `references/privacy-policy.md` — privacy boundary in full
+- `references/report-design.md` — report design tokens and palettes
+- `references/common-patterns.md` — known pitfalls (fonts, paths, CSV formats)
+- `templates/financial-report.html` — reserved for a future HTML export

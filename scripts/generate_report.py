@@ -12,7 +12,9 @@ from pathlib import Path
 from collections import defaultdict
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import get_data_dir, get_db_path, db_connect, expand_path
+from common import get_data_dir, get_db_path, db_connect
+from fonts import setup_matplotlib_cjk, register_pdf_cjk
+from query_finance import resolve_range
 
 # === Design tokens (inspired by design-md / Google's DESIGN.md style) ===
 # Primary deep slate, neutral backgrounds, subtle accent, semantic income/expense.
@@ -38,8 +40,9 @@ DESIGN = {
 }
 
 def rgb(hexstr):
+    """'#RRGGBB' -> (r, g, b) in 0-255, as fpdf2's set_*_color expects."""
     h = hexstr.lstrip('#')
-    return tuple(int(h[i:i+2], 16) / 255 for i in (0, 2, 4))
+    return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
 
 def get_color(name):
     return DESIGN["colors"].get(name, "#000000")
@@ -49,8 +52,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-plt.rcParams['font.sans-serif'] = ['PingFang SC', 'Arial Unicode MS', 'DejaVu Sans', 'SimHei']
-plt.rcParams['axes.unicode_minus'] = False
+setup_matplotlib_cjk()
 plt.rcParams['axes.spines.top'] = False
 plt.rcParams['axes.spines.right'] = False
 plt.rcParams['axes.grid'] = True
@@ -141,9 +143,14 @@ def create_category_bar(cats, vals, out_path):
     return out_path
 
 def create_pie(cats, vals, out_path):
+    pairs = [(c, v) for c, v in zip(cats, vals) if v > 0]
+    if len(pairs) < 2:
+        return None
+    cats, vals = [p[0] for p in pairs], [p[1] for p in pairs]
     plt.figure(figsize=(6.5, 5.5))
-    colors = [CHART_COLORS["accent"], get_color("income"), get_color("secondary"), 
-              get_color("primary"), get_color("expense")][:len(cats)]
+    base = [CHART_COLORS["accent"], get_color("income"), get_color("secondary"),
+            get_color("primary"), get_color("expense")]
+    colors = [base[i % len(base)] for i in range(len(cats))]
     plt.pie(vals, labels=cats, autopct="%1.1f%%", colors=colors, 
             startangle=90, textprops={"fontsize": 8})
     plt.title("支出构成占比", fontsize=11, fontweight="bold", color=get_color("primary"), pad=8)
@@ -155,7 +162,6 @@ def create_pie(cats, vals, out_path):
 
 def generate_text_summary(conn, start, end, period_label):
     from query_finance import simple_summary, monthly_summary, category_breakdown
-    tokens = DESIGN
     print("\n" + "=" * 58)
     print(f"财务分析报告 — {period_label}")
     print(f"生成时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}")
@@ -163,7 +169,36 @@ def generate_text_summary(conn, start, end, period_label):
     simple_summary(conn, start, end)
     monthly_summary(conn, None, start, end)
     category_breakdown(conn, start, end, 6)
-    print("\n免责声明：本报告仅基于已导入的个人记账数据生成，不构成任何专业财务建议。")
+
+
+def compute_findings(conn, start, end, months, incomes, expenses):
+    """Data-driven findings only — never canned text."""
+    q = lambda sql, *a: conn.execute(sql, (start, end) + a).fetchone()
+    lines = []
+    top_exp = q("""SELECT COALESCE(NULLIF(category1,''),'未分类') c, SUM(amount) s FROM transactions
+                   WHERE transaction_date BETWEEN ? AND ? AND type='expense' GROUP BY 1 ORDER BY s DESC LIMIT 1""")
+    total_exp = sum(expenses)
+    if top_exp and total_exp > 0:
+        lines.append(f"最大支出分类为“{top_exp['c']}”，{top_exp['s'] / 100:,.2f} 元，"
+                     f"占支出 {top_exp['s'] / 100 / total_exp * 100:.1f}%。")
+    top_inc = q("""SELECT COALESCE(NULLIF(category1,''),'未分类') c, SUM(amount) s FROM transactions
+                   WHERE transaction_date BETWEEN ? AND ? AND type='income' GROUP BY 1 ORDER BY s DESC LIMIT 1""")
+    if top_inc:
+        lines.append(f"最大收入来源为“{top_inc['c']}”，{top_inc['s'] / 100:,.2f} 元。")
+    big = q("""SELECT transaction_date d, amount a, COALESCE(NULLIF(payee,''), NULLIF(description,''), '未注明') p
+               FROM transactions WHERE transaction_date BETWEEN ? AND ? AND type='expense'
+               ORDER BY amount DESC LIMIT 1""")
+    if big:
+        lines.append(f"单笔最大支出：{big['d']} {big['p'][:20]}，{big['a'] / 100:,.2f} 元。")
+    if len(months) >= 2 and expenses[-2] > 0:
+        change = (expenses[-1] - expenses[-2]) / expenses[-2] * 100
+        lines.append(f"{months[-1]} 支出较 {months[-2]} {'增加' if change >= 0 else '减少'} {abs(change):.1f}%。")
+    uncategorized = q("""SELECT COUNT(*) n FROM transactions WHERE transaction_date BETWEEN ? AND ?
+                         AND type='expense' AND COALESCE(NULLIF(category1,''),'未分类')='未分类'""")
+    if uncategorized and uncategorized["n"]:
+        lines.append(f"有 {uncategorized['n']} 笔支出未分类，分类占比可能失真。")
+    return "\n".join(lines) or "该期间数据不足，暂无可归纳的发现。"
+
 
 def generate_pdf(title, period, kpis, chart_paths, findings, data_scope, out_path):
     if not HAS_FPDF:
@@ -174,11 +209,10 @@ def generate_pdf(title, period, kpis, chart_paths, findings, data_scope, out_pat
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
-    # Load Chinese font
-    font_path = "/Library/Fonts/Arial Unicode.ttf"
-    has_chinese_font = os.path.exists(font_path)
-    if has_chinese_font:
-        pdf.add_font("CN", "", font_path, uni=True)
+    has_chinese_font = register_pdf_cjk(pdf, "CN")
+    if not has_chinese_font:
+        print("缺少中文字体，跳过 PDF 生成（图表与文字摘要已输出）。", file=sys.stderr)
+        return None
 
     def set_font(style, size_name="body"):
         size = DESIGN["typography_pt"].get(size_name, 9)
@@ -197,17 +231,17 @@ def generate_pdf(title, period, kpis, chart_paths, findings, data_scope, out_pat
     pdf.set_xy(12, 6)
     set_font("B", "h1")
     pdf.set_text_color(255, 255, 255)
-    pdf.cell(0, 8, title, ln=True)
+    pdf.cell(0, 8, title, new_x="LMARGIN", new_y="NEXT")
     pdf.set_xy(12, 14)
     set_font("", "body")
-    pdf.cell(0, 5, f"统计期间：{period}    生成：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}", ln=True)
+    pdf.cell(0, 5, f"统计期间：{period}    生成：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}", new_x="LMARGIN", new_y="NEXT")
 
     pdf.ln(10)
     pdf.set_text_color(*rgb(c["text"]))
 
     # === Core KPIs (clean cards) ===
     set_font("B", "h2")
-    pdf.cell(0, 7, "核心指标", ln=True)
+    pdf.cell(0, 7, "核心指标", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
 
     # Simple KPI row using cells
@@ -224,11 +258,11 @@ def generate_pdf(title, period, kpis, chart_paths, findings, data_scope, out_pat
         pdf.set_xy(x + 2, y + 1)
         set_font("", "small")
         pdf.set_text_color(*rgb(c["text_light"]))
-        pdf.cell(col_w - 6, 4, k, ln=True)
+        pdf.cell(col_w - 6, 4, k, new_x="LMARGIN", new_y="NEXT")
         pdf.set_xy(x + 2, y + 5)
         set_font("B", "kpi_num")
         pdf.set_text_color(*rgb(c["primary"]))
-        pdf.cell(col_w - 6, 6, str(v), ln=True)
+        pdf.cell(col_w - 6, 6, str(v), new_x="LMARGIN", new_y="NEXT")
         pdf.set_xy(x + col_w, y)
 
     pdf.ln(16)
@@ -236,7 +270,7 @@ def generate_pdf(title, period, kpis, chart_paths, findings, data_scope, out_pat
 
     # === Charts ===
     set_font("B", "h2")
-    pdf.cell(0, 7, "可视化图表", ln=True)
+    pdf.cell(0, 7, "可视化图表", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(sp["sm"])
 
     for cp in chart_paths:
@@ -246,7 +280,7 @@ def generate_pdf(title, period, kpis, chart_paths, findings, data_scope, out_pat
 
     # === Findings ===
     set_font("B", "h2")
-    pdf.cell(0, 7, "主要发现", ln=True)
+    pdf.cell(0, 7, "主要发现", new_x="LMARGIN", new_y="NEXT")
     set_font("", "body")
     pdf.multi_cell(0, 5, findings)
     pdf.ln(sp["md"])
@@ -254,7 +288,7 @@ def generate_pdf(title, period, kpis, chart_paths, findings, data_scope, out_pat
     # === Data Scope (design-md style disclaimer) ===
     set_font("B", "h2")
     pdf.set_text_color(*rgb(c["secondary"]))
-    pdf.cell(0, 6, "数据口径与免责声明", ln=True)
+    pdf.cell(0, 6, "数据口径与免责声明", new_x="LMARGIN", new_y="NEXT")
     set_font("", "small")
     pdf.set_text_color(*rgb(c["text_light"]))
     pdf.multi_cell(0, 4.5, data_scope)
@@ -269,83 +303,90 @@ def generate_pdf(title, period, kpis, chart_paths, findings, data_scope, out_pat
     print(f"PDF 已保存: {out_path}")
     return out_path
 
+def resolve_out_path(out, reports_dir, default_name):
+    """Relative --out paths stay inside the private reports/ directory."""
+    if not out:
+        return os.path.join(reports_dir, default_name)
+    out = os.path.expanduser(out)
+    if not os.path.isabs(out):
+        out = os.path.join(reports_dir, os.path.basename(out))
+    return out
+
+
 def main():
-    parser = argparse.ArgumentParser(description="生成私人财务报告（design-md 审美风格）")
-    parser.add_argument("--period", default="2026-06")
-    parser.add_argument("--start", default="2026-06-01")
-    parser.add_argument("--end", default="2026-06-30")
-    parser.add_argument("--out", default=None)
+    parser = argparse.ArgumentParser(description="生成期间财务报告：文字摘要 + PNG 图表 + PDF")
+    parser.add_argument("--period", help="月份 YYYY-MM；与 --start/--end 二选一，均不填则取数据库最新月份")
+    parser.add_argument("--start", help="起始日期 YYYY-MM-DD（含）")
+    parser.add_argument("--end", help="结束日期 YYYY-MM-DD（含）")
+    parser.add_argument("--out", default=None, help="PDF 路径；相对路径会放进私有 reports/ 目录")
     parser.add_argument("--data-dir", default=None)
     parser.add_argument("--no-pdf", action="store_true")
     args = parser.parse_args()
 
-    data_dir = get_data_dir() if not args.data_dir else expand_path(args.data_dir)
+    data_dir = get_data_dir(args.data_dir)
     reports_dir = os.path.join(data_dir, "reports")
-    os.makedirs(reports_dir, mode=0o700, exist_ok=True)
-
-    dbp = get_db_path(data_dir)
-    conn = db_connect(dbp, readonly=True)
+    try:
+        conn = db_connect(get_db_path(data_dir), readonly=True)
+    except FileNotFoundError as e:
+        sys.exit(str(e))
 
     try:
-        # Text summary (already in Chinese from query_finance)
-        generate_text_summary(conn, args.start, args.end, args.period)
+        try:
+            if not args.period and not args.start and not args.end:
+                latest = conn.execute("SELECT MAX(transaction_date) FROM transactions").fetchone()[0]
+                if not latest:
+                    sys.exit("数据库中还没有交易记录，无法生成报告。")
+                args.period = latest[:7]
+            start, end, _ = resolve_range(conn, args.start, args.end, args.period)
+        except ValueError as e:
+            parser.error(str(e))
+        label = args.period or f"{start} 至 {end}"
+        used = conn.execute("SELECT COUNT(*) FROM transactions WHERE transaction_date BETWEEN ? AND ?",
+                            (start, end)).fetchone()[0]
+        if not used:
+            sys.exit(f"{start} 至 {end} 没有交易记录，未生成报告。")
 
-        # Chart data
-        months, incomes, expenses = query_monthly_data(conn, args.start, args.end)
-        cats, cat_vals = query_category_data(conn, args.start, args.end)
+        generate_text_summary(conn, start, end, label)
 
-        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M")
-        trend_path = os.path.join(reports_dir, f"trend_{args.period}_{ts}.png")
-        cat_path = os.path.join(reports_dir, f"categories_{args.period}_{ts}.png")
-        pie_path = os.path.join(reports_dir, f"composition_{args.period}_{ts}.png")
+        months, incomes, expenses = query_monthly_data(conn, start, end)
+        cats, cat_vals = query_category_data(conn, start, end)
 
-        create_trend_chart(months, incomes, expenses, trend_path)
-        create_category_bar(cats, cat_vals, cat_path)
-        if len(cats) > 1:
-            create_pie(cats, cat_vals, pie_path)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        tag = (args.period or f"{start}_{end}")
+        trend_path = create_trend_chart(months, incomes, expenses, os.path.join(reports_dir, f"trend_{tag}_{ts}.png"))
+        cat_path = create_category_bar(cats, cat_vals, os.path.join(reports_dir, f"categories_{tag}_{ts}.png")) if cats else None
+        pie_path = create_pie(cats, cat_vals, os.path.join(reports_dir, f"composition_{tag}_{ts}.png"))
+        chart_paths = [p for p in (trend_path, cat_path, pie_path) if p and os.path.exists(p)]
 
-        chart_paths = [p for p in [trend_path, cat_path, pie_path] if os.path.exists(p)]
-
-        # KPIs
-        inc = sum(incomes) if incomes else 0
-        exp = sum(expenses) if expenses else 0
+        inc, exp = sum(incomes), sum(expenses)
         kpis = {
-            "收入": f"{inc:.0f} 元",
-            "支出": f"{exp:.0f} 元",
-            "净现金流": f"{inc - exp:.0f} 元",
-            "记录数": f"{len(months) * 3}+"
+            "收入": f"{inc:,.0f} 元",
+            "支出": f"{exp:,.0f} 元",
+            "净现金流": f"{inc - exp:,.0f} 元",
+            "记录数": f"{used} 笔",
         }
-
-        findings = "收入主要来自工资。餐饮为最大支出类别。建议关注大额单笔支出。"
+        findings = compute_findings(conn, start, end, months, incomes, expenses)
+        print("\n主要发现:\n" + findings)
         data_scope = (
-            f"数据范围：{args.start} 至 {args.end}\n"
-            f"使用记录数：范围内全部已导入交易。\n"
-            f"转账与退款处理：单独分类，已从净支出视图排除。\n"
-            f"统计口径：对导入数据的简单汇总。金额单位为人民币（内部以分为单位存储）。\n"
-            f"生成时间：{datetime.datetime.now().isoformat()}\n\n"
-            "本报告仅为个人记账辅助工具生成，不构成投资、税务或审计专业意见。"
-            "请以原始银行/支付记录为准。"
+            f"数据范围：{start} 至 {end}（含首尾）\n"
+            f"使用记录数：{used} 笔（含转账；转账不计入收入、支出与净现金流）\n"
+            f"统计口径：净现金流 = 收入 − 支出；金额单位为元（内部以分存储）。\n"
+            f"生成时间：{datetime.datetime.now().isoformat(timespec='seconds')}\n\n"
+            "本报告仅为个人记账辅助工具生成，不构成投资、税务或审计专业意见。请以原始银行/支付记录为准。"
         )
 
-        if not args.no_pdf and HAS_FPDF:
-            pdf_name = args.out or os.path.join(reports_dir, f"report_{args.period}_{ts}.pdf")
-            pdf_path = generate_pdf(
-                "私人财务分析报告",
-                args.period,
-                kpis,
-                chart_paths,
-                findings,
-                data_scope,
-                pdf_name
-            )
+        if args.no_pdf:
+            print("已按 --no-pdf 跳过 PDF。")
+        elif not HAS_FPDF:
+            print("缺少 fpdf2，跳过 PDF 生成（python3 -m pip install fpdf2）。", file=sys.stderr)
+        else:
+            pdf_path = generate_pdf("私人财务分析报告", label, kpis, chart_paths, findings, data_scope,
+                                    resolve_out_path(args.out, reports_dir, f"report_{tag}_{ts}.pdf"))
             if pdf_path:
                 print(f"\n[[as_document]] {pdf_path}")
-        else:
-            print("已跳过 PDF 生成。")
-
-        print("\n报告生成完成。图表与 PDF 均采用 design-md 审美风格（简洁、高对比、充足留白）。")
     finally:
         conn.close()
+
 
 if __name__ == "__main__":
     main()

@@ -14,7 +14,6 @@ from common import (
     compute_content_hash,
     compute_transaction_key,
     db_connect,
-    expand_path,
     get_data_dir,
     get_db_path,
     parse_date,
@@ -48,19 +47,17 @@ def extract_date(text: str, default_date: str = None) -> str:
     """Return an explicit date, relative date, or today's date."""
     if default_date:
         value = parse_date(default_date)
-        try:
-            return datetime.date.fromisoformat(value).isoformat()
-        except ValueError as exc:
-            raise ValueError("日期格式应为 YYYY-MM-DD") from exc
+        if not value:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        return value
 
     today = datetime.date.today()
     match = re.search(r"(\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{4}年\d{1,2}月\d{1,2}日)", text)
     if match:
         value = parse_date(match.group(1))
-        try:
-            return datetime.date.fromisoformat(value).isoformat()
-        except ValueError as exc:
-            raise ValueError("无法识别日期") from exc
+        if not value:
+            raise ValueError(f"无法识别日期: {match.group(1)}")
+        return value
     if "前天" in text:
         return (today - datetime.timedelta(days=2)).isoformat()
     if "昨天" in text or "昨日" in text:
@@ -70,8 +67,9 @@ def extract_date(text: str, default_date: str = None) -> str:
 
 def extract_amount(text: str) -> int:
     """Extract one positive CNY amount from natural language."""
-    unit_pattern = re.compile(r"(?<![\d.])[¥￥]?\s*(\d+(?:\.\d{1,2})?)\s*(?:元|块钱|块|人民币|RMB|CNY)", re.IGNORECASE)
-    action_pattern = re.compile(r"(?:花了|花|消费|支出|买了|买|付了|付款|支付|用了|充值|缴费|转账|收到|收入|赚了|赚到)\s*(?:金额)?\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)")
+    number = r"((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)"
+    unit_pattern = re.compile(r"(?<![\d.,])[¥￥]?\s*" + number + r"\s*(?:元|块钱|块|人民币|RMB|CNY)", re.IGNORECASE)
+    action_pattern = re.compile(r"(?:花了|花|消费|支出|买了|买|付了|付款|支付|用了|充值|缴费|转账|收到|收入|赚了|赚到)\s*(?:金额)?\s*[¥￥]?\s*" + number)
     match = unit_pattern.search(text) or action_pattern.search(text)
     if not match:
         raise ValueError("未识别到金额。请包含金额，例如“今天花了35元买咖啡”。")
@@ -236,8 +234,7 @@ def main():
 
     result = {"recognized": row}
     if not args.dry_run:
-        data_dir = get_data_dir() if not args.data_dir else expand_path(args.data_dir)
-        result["result"] = save_transaction(data_dir, row)
+        result["result"] = save_transaction(get_data_dir(args.data_dir), row)
 
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
